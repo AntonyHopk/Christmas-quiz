@@ -2,9 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8" />
- <meta name="viewport" content="width=device-width, initial-scale=1.0"
-
-/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Замёрзшая деревня — Новогодний квиз ВШП</title>
 
   <!-- Google Fonts: Nunito & Montserrat for friendly, modern IT-education Russian typography -->
@@ -1159,6 +1157,10 @@
         height: 62px;
       }
     }
+    /* Только сенсорные устройства: после разморозки жесты принадлежат карте. */
+    @media (pointer: coarse) {
+      #game-container.mobile-map-enabled #village-svg { touch-action: none; }
+    }
   </style>
 </head>
 <body>
@@ -1205,7 +1207,7 @@
          ПРИВЕТСТВЕННЫЙ БАННЕР («ЗАМОРОЖЕННЫЙ ГОД»)
          ============================================================ -->
     <div id="welcome-banner">
-      <div class="welcome-tag">❄️ С наступающим новым годом!</div>
+      <div class="welcome-tag">❄️ С наступающим Новым Годом!</div>
       <h1>Ой! Новый год замёрз!</h1>
       <p>Потри экран варежкой, чтобы растопить лёд, найти волшебную деревню и разгадать все 7 загадок!</p>
       <div class="welcome-mitten-hint">🧤 Просто води варежкой по экрану!</div>
@@ -2619,6 +2621,7 @@
 
         playThawBurstSound();
         showToast('✨ Ура! Весь лёд растаял! Нажимай на предметы в деревне!');
+        enableMobileScene();
 
         // Вспышка снежинок по всему экрану
         for (let i = 0; i < 65; i++) {
@@ -2816,11 +2819,156 @@
       }, { passive: true });
 
       window.addEventListener('touchmove', (e) => {
+        if (state.isFullyThawed && window.matchMedia('(pointer: coarse)').matches) return;
         if (e.touches.length > 0) {
           const t = e.touches[0];
           updateMittenPosition(t.clientX, t.clientY, true);
         }
       }, { passive: true });
+
+      /* Мобильная карта: включается только после полного растапливания льда.
+         Десктопные обработчики и исходный SVG не меняются. */
+      const mobileScene = {
+        enabled: window.matchMedia('(pointer: coarse)').matches,
+        svg: document.getElementById('village-svg'),
+        width: 1440, height: 900, zoom: 2,
+        x: 0, y: 0, active: false, moved: false,
+        lastX: 0, lastY: 0, lastDistance: 0,
+        lastTapTime: 0, suppressClickUntil: 0
+      };
+
+      function mobileSceneReady() {
+        return mobileScene.enabled && state.isFullyThawed;
+      }
+
+      function clampMobileScene() {
+        const v = mobileScene;
+        const w = v.width / v.zoom;
+        const h = v.height / v.zoom;
+        v.x = Math.max(0, Math.min(v.width - w, v.x));
+        v.y = Math.max(0, Math.min(v.height - h, v.y));
+        v.svg.setAttribute('viewBox', `${v.x} ${v.y} ${w} ${h}`);
+      }
+
+      function resetMobileScene() {
+        const v = mobileScene;
+        v.zoom = 2;
+        v.x = (v.width - v.width / v.zoom) / 2;
+        v.y = (v.height - v.height / v.zoom) / 2;
+        clampMobileScene();
+      }
+
+      function enableMobileScene() {
+        if (!mobileScene.enabled) return;
+        // В режиме карты вся деревня доступна через перетаскивание и pinch-to-zoom.
+        mobileScene.svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+        document.getElementById('game-container').classList.add('mobile-map-enabled');
+        resetMobileScene();
+        showToast('👆 Двигай деревню пальцем, увеличивай двумя пальцами!');
+      }
+
+      function disableMobileScene() {
+        if (!mobileScene.enabled) return;
+        mobileScene.active = false;
+        mobileScene.svg.setAttribute('viewBox', '0 0 1440 900');
+        mobileScene.svg.setAttribute('preserveAspectRatio', 'xMidYMid slice');
+        document.getElementById('game-container').classList.remove('mobile-map-enabled');
+      }
+
+      const gameContainer = document.getElementById('game-container');
+      function isMobileSceneControl(target) {
+        return !!target.closest('button, #hud, #welcome-banner, .modal-backdrop, #toast-message');
+      }
+      function touchDistance(a, b) {
+        return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+      }
+      function touchCenter(a, b) {
+        return { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 };
+      }
+      function scenePixelsPerUnit() {
+        const v = mobileScene;
+        const r = v.svg.getBoundingClientRect();
+        return Math.min(r.width / (v.width / v.zoom), r.height / (v.height / v.zoom));
+      }
+
+      gameContainer.addEventListener('touchstart', (e) => {
+        if (!mobileSceneReady() || isMobileSceneControl(e.target)) return;
+        const v = mobileScene;
+        v.active = true;
+        v.moved = false;
+        if (e.touches.length >= 2) {
+          const center = touchCenter(e.touches[0], e.touches[1]);
+          v.lastX = center.x; v.lastY = center.y;
+          v.lastDistance = touchDistance(e.touches[0], e.touches[1]);
+        } else {
+          v.lastX = e.touches[0].clientX;
+          v.lastY = e.touches[0].clientY;
+          v.lastDistance = 0;
+        }
+      }, { passive: true });
+
+      gameContainer.addEventListener('touchmove', (e) => {
+        if (!mobileSceneReady() || !mobileScene.active || isMobileSceneControl(e.target)) return;
+        e.preventDefault();
+        const v = mobileScene;
+        const two = e.touches.length >= 2;
+        const center = two ? touchCenter(e.touches[0], e.touches[1]) :
+          { x: e.touches[0].clientX, y: e.touches[0].clientY };
+        const dx = center.x - v.lastX;
+        const dy = center.y - v.lastY;
+        if (Math.hypot(dx, dy) > 2 || two) v.moved = true;
+        const scale = scenePixelsPerUnit();
+        v.x -= dx / scale;
+        v.y -= dy / scale;
+        if (two) {
+          const distance = touchDistance(e.touches[0], e.touches[1]);
+          if (v.lastDistance > 0) {
+            const oldZoom = v.zoom;
+            const newZoom = Math.max(1, Math.min(5, oldZoom * distance / v.lastDistance));
+            // Масштабирование относительно середины текущей видимой области.
+            const cx = v.x + v.width / oldZoom / 2;
+            const cy = v.y + v.height / oldZoom / 2;
+            v.zoom = newZoom;
+            v.x = cx - v.width / newZoom / 2;
+            v.y = cy - v.height / newZoom / 2;
+          }
+          v.lastDistance = distance;
+        } else {
+          v.lastDistance = 0;
+        }
+        v.lastX = center.x; v.lastY = center.y;
+        clampMobileScene();
+      }, { passive: false });
+
+      gameContainer.addEventListener('touchend', (e) => {
+        if (!mobileSceneReady() || !mobileScene.active) return;
+        const v = mobileScene;
+        if (v.moved) v.suppressClickUntil = Date.now() + 450;
+        if (e.touches.length === 0) {
+          if (!v.moved && !isMobileSceneControl(e.target)) {
+            const now = Date.now();
+            if (now - v.lastTapTime < 320 && !e.target.closest('.village-object')) {
+              resetMobileScene();
+              v.suppressClickUntil = now + 450;
+              v.lastTapTime = 0;
+            } else v.lastTapTime = now;
+          }
+          v.active = false;
+        } else {
+          v.lastX = e.touches[0].clientX;
+          v.lastY = e.touches[0].clientY;
+          v.lastDistance = 0;
+        }
+      }, { passive: true });
+
+      // Перетаскивание не должно открывать вопросы после отпускания пальца.
+      gameContainer.addEventListener('click', (e) => {
+        if (mobileSceneReady() && Date.now() < mobileScene.suppressClickUntil &&
+            !isMobileSceneControl(e.target)) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+        }
+      }, true);
 
       /* ============================================================
          7. ВЗАИМОДЕЙСТВИЕ С ОБЪЕКТАМИ И ЛЕДЯНЫЕ ОКНА КВИЗА
@@ -3268,6 +3416,7 @@
         state.solved.clear();
         state.unfrozen.clear();
         state.isFullyThawed = false;
+        disableMobileScene();
         state.hasStartedRubbing = false;
         state.clearedPercent = 0;
         solvedCountEl.textContent = `0 / ${TOTAL_OBJECTS}`;
@@ -3289,6 +3438,7 @@
       });
 
       window.addEventListener('resize', () => {
+        if (mobileSceneReady()) clampMobileScene();
         initFrostCanvas();
         initAmbientSnow();
       });
